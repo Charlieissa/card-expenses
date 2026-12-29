@@ -137,7 +137,7 @@
 
   function syncSection() {
     if (sync) return `<h3>סנכרון ל־GitHub</h3><p class="small">מחובר ל־<bdi>${esc(sync.repo)}</bdi>. <span id="syncLine">${esc(status.text)}</span></p>
-      <div class="row"><button class="btn" id="syncNow">סנכרון עכשיו</button><button class="btn danger" id="syncOff">ניתוק במכשיר הזה</button></div>`;
+      <div class="row"><button class="btn primary" id="syncPhone">חיבור טלפון או מכשיר נוסף</button><button class="btn" id="syncNow">סנכרון עכשיו</button><button class="btn danger" id="syncOff">ניתוק במכשיר הזה</button></div>`;
     return `<h3>סנכרון ל־GitHub</h3><p class="small muted">שומר את הנתונים מוצפנים במאגר פרטי שלך, כדי לראות אותם בכל מכשיר.</p>
       <ol class="small"><li><a class="link" target="_blank" rel="noopener noreferrer" href="https://github.com/new?name=card-expenses-data&visibility=private">יוצרים מאגר פרטי</a> בשם card-expenses-data.</li>
       <li><a class="link" target="_blank" rel="noopener noreferrer" href="https://github.com/settings/personal-access-tokens/new">יוצרים מפתח גישה</a>: תחת Repository access בוחרים Only select repositories ואת המאגר הזה בלבד, ותחת Permissions מוסיפים Contents עם Read and write.</li>
@@ -148,7 +148,50 @@
       <p class="small muted" style="margin-top:8px">שמרו את הסיסמה במקום בטוח. בלעדיה אי אפשר לפתוח את הנתונים שבמאגר. אל תחברו סנכרון במחשב משותף.</p>
       <button class="btn" id="syncOn">חיבור</button> <span id="syncErr" class="small up" role="alert"></span>`;
   }
+  /* ---------- חיבור מכשיר נוסף ---------- */
+  function qrSvg(text) {
+    const q = qrcode(0, 'L'); q.addData(text, 'Byte'); q.make();
+    const n = q.getModuleCount(); let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
+    return `<svg viewBox="0 0 ${n + 8} ${n + 8}" class="qr" role="img" aria-label="קוד QR לחיבור מכשיר" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+  async function phoneDialog() {
+    const dlg = $('#dlg'), vault = await idb('readonly', s => s.get('vault')).catch(() => null);
+    if (!vault || !sync) return toast('צריך לחבר את הסנכרון מחדש.');
+    const url = `${location.origin}${location.pathname}#connect=${await Sync.makeLink(vault, sync)}`;
+    const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    dlg.innerHTML = `<h2>חיבור טלפון או מכשיר נוסף</h2>
+      ${local ? '<p class="up">הקוד הזה עובד רק במחשב הזה. כדי לחבר טלפון, פתחו את המסך הזה באתר שב־GitHub.</p>' : ''}
+      <ol><li>סרקו את הקוד במצלמה של הטלפון.</li><li>הקלידו את סיסמת ההצפנה.</li><li>שמרו את הדף במועדפים. אם הטלפון ישכח את החיבור, הסימנייה תבקש רק סיסמה.</li></ol>
+      ${qrSvg(url)}
+      <p class="small muted">הקוד מכיל את מפתח הגישה, מוצפן בסיסמה שלך. אל תשתפו אותו עם אחרים.</p>
+      <div class="dlg-foot"><button class="btn" id="copyLink">העתקת הקישור</button><button class="btn primary" id="phoneClose">סגירה</button></div>`;
+    $('#copyLink').onclick = () => navigator.clipboard.writeText(url).then(() => toast('הקישור הועתק.'), () => toast('ההעתקה נחסמה. סרקו את הקוד.'));
+    $('#phoneClose').onclick = () => dlg.close();
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0;
+  }
+  /* כניסה דרך הקישור: הקוד נשאר בכתובת, כדי שסימנייה תמשיך לעבוד עם סיסמה בלבד */
+  function unlockDialog() {
+    const m = location.hash.match(/^#connect=([\w-]+)$/), dlg = $('#dlg');
+    if (!m || sync || dlg.open) return;
+    dlg.innerHTML = `<form id="unlock"><h2>כניסה לנתונים שלך</h2><p class="muted">הקלידו את סיסמת ההצפנה שבחרתם כשחיברתם את הסנכרון.</p>
+      <div class="fields"><label>סיסמה<input type="password" id="uPass" autocomplete="current-password" autofocus></label></div>
+      <p class="small up" id="uErr" role="alert"></p>
+      <div class="dlg-foot"><button class="btn" type="button" id="uCancel">ביטול</button><button class="btn primary" id="uOk">כניסה</button></div></form>`;
+    $('#uCancel').onclick = () => dlg.close();
+    $('#unlock').onsubmit = async e => {
+      e.preventDefault();
+      const b = $('#uOk'), err = $('#uErr'), pass = $('#uPass').value;
+      if (!pass || b.disabled) return;
+      b.disabled = true; b.textContent = 'נכנס…'; err.textContent = '';
+      try { const c = await Sync.openLink(pass, m[1]); await connectSync(c.repo, c.token, pass); dlg.close(); if (!status.bad) toast('מחובר. הנתונים יתעדכנו כאן אוטומטית.'); }
+      catch (x) { if (!(x instanceof Sync.SyncError)) console.error(x); err.textContent = x instanceof Sync.SyncError ? x.message : 'הכניסה נכשלה.'; b.disabled = false; b.textContent = 'כניסה'; }
+    };
+    dlg.showModal();
+  }
   function bindSync() {
+    if ($('#syncPhone')) $('#syncPhone').onclick = phoneDialog;
     if ($('#syncNow')) $('#syncNow').onclick = runSync;
     if ($('#syncOff')) $('#syncOff').onclick = () => { if (confirm('לנתק את הסנכרון במכשיר הזה? הנתונים יישארו גם כאן וגם במאגר.')) { disconnectSync(); settings(); } };
     if ($('#syncOn')) $('#syncOn').onclick = async () => {
@@ -526,5 +569,7 @@
     if (e.key === SKEY) { const o = loadSync(); if (sync && o && o.repo === sync.repo && o.token === sync.token) Object.assign(sync, o); else { sync = o; setStatus(''); } }
   });
 
-  render(); runSync();
+  addEventListener('hashchange', unlockDialog);
+
+  render(); runSync(); unlockDialog();
 })();

@@ -48,6 +48,28 @@
     return JSON.parse(new TextDecoder().decode(await pipe(packed, new DecompressionStream('gzip'))));
   }
 
+  /* קישור לחיבור מכשיר נוסף: המאגר ומפתח הגישה, מוצפנים באותה סיסמה.
+     מבנה: iter (4 בתים) | salt (16) | iv (12) | תוכן מוצפן, ב-base64url */
+  async function makeLink(vault, { repo, token }) {
+    const iv = crypto.getRandomValues(new Uint8Array(12)), salt = fromB64(vault.salt);
+    const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, vault.key, new TextEncoder().encode(`${repo}\n${token}`)));
+    const out = new Uint8Array(32 + data.length);
+    new DataView(out.buffer).setUint32(0, vault.iter); out.set(salt, 4); out.set(iv, 20); out.set(data, 32);
+    return toB64(out).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  async function openLink(pass, code) {
+    let u8 = null;
+    try { u8 = fromB64(code.replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { /* מטופל למטה */ }
+    const iter = u8 && u8.length > 48 ? new DataView(u8.buffer).getUint32(0) : 0;
+    if (iter < 100000 || iter > 5000000) throw new SyncError('format', 'קישור החיבור לא שלם. סרקו שוב את הקוד מהמחשב.');
+    const vault = await makeVault(pass, u8.slice(4, 20), iter);
+    let text;
+    try { text = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.slice(20, 32) }, vault.key, u8.slice(32))); }
+    catch (e) { throw new SyncError('password', 'הסיסמה שגויה.'); }
+    const [repo, token] = text.split('\n');
+    return { repo, token };
+  }
+
   function parseRepo(s) {
     const m = String(s).trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '')
       .match(/^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/);
@@ -131,5 +153,5 @@
     }
   }
 
-  return { SyncError, makeVault, seal, open, envelope, fromB64, parseRepo, client, merge, cycle, FILE };
+  return { SyncError, makeVault, seal, open, makeLink, openLink, envelope, fromB64, parseRepo, client, merge, cycle, FILE };
 });

@@ -89,6 +89,15 @@ test('מאגר ציבורי נדחה בלי לשלוח, וניתוק רשת שו
   g.down = false; await a.sync(); assert.equal(a.st.dirty, false);
 });
 
+test('קישור חיבור: נפתח רק בסיסמה הנכונה ולא חושף את המפתח', async () => {
+  const code = await Y.makeLink(await vaultP, { repo: 'u/data', token: 'github_pat_secret' });
+  assert.match(code, /^[\w-]+$/);
+  assert.ok(!Buffer.from(code, 'base64url').toString('latin1').includes('secret'));
+  assert.deepEqual(await Y.openLink('סיסמה ארוכה מאוד', code), { repo: 'u/data', token: 'github_pat_secret' });
+  await assert.rejects(Y.openLink('סיסמה אחרת', code), { code: 'password' });
+  await assert.rejects(Y.openLink('x', code.slice(0, 20)), { code: 'format' });
+});
+
 test('כתובת מאגר', () => {
   assert.equal(Y.parseRepo('https://github.com/u/data.git'), 'u/data');
   assert.equal(Y.parseRepo('u/data/'), 'u/data');

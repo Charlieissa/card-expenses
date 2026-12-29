@@ -100,6 +100,7 @@ details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin
 
 #syncStatus { text-decoration: none; }
 #syncStatus.bad { color: var(--bad); }
+.qr { display: block; width: min(300px, 100%); margin: 14px auto; border-radius: 8px; }
 ol { margin: 0 0 12px; padding-inline-start: 20px; }
 
 #tip { position: fixed; z-index: 20; background: var(--text); color: var(--surface); padding: 7px 10px; border-radius: 7px; font-size: 13px; pointer-events: none; white-space: pre-line; }

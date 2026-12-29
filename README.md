@@ -27,6 +27,8 @@
 
 מפתח הגישה צריך להיות fine-grained token למאגר הנתונים בלבד, עם הרשאת Contents: Read and write. הוא נשמר בדפדפן. בלי הסיסמה אי אפשר לפתוח את הקובץ, גם לא דרך GitHub.
 
+**חיבור טלפון:** בהגדרות, "חיבור טלפון או מכשיר נוסף" מציג קוד QR. סורקים אותו ומקלידים את הסיסמה. מפתח הגישה שבקוד מוצפן בסיסמה, והוא בחלק של הכתובת (אחרי #) שלא נשלח לשרת.
+
 ## פיתוח
 
 ```
@@ -36,4 +38,4 @@ node --test
 
 כללי הסיווג נמצאים ב-`js/categories.js`, וזיהוי העמודות ב-`js/parser.js`.
 
-קריאת האקסל נעשית עם [SheetJS](https://sheetjs.com) 0.20.3 (Apache 2.0), שכלולה ב-`vendor/`.
+קריאת האקסל נעשית עם [SheetJS](https://sheetjs.com) 0.20.3 (Apache 2.0), שכלולה ב-`vendor/`. קוד ה-QR נוצר עם [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT).
