@@ -27,7 +27,7 @@ bdi, .num { font-variant-numeric: tabular-nums; }
 .top { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .top-in { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; flex-wrap: wrap; padding-block: 10px; }
 .top-actions, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.btn, select, input[type=text], input[type=search], input[type=number] {
+.btn, select, input[type=text], input[type=password], input[type=search], input[type=number] {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; min-height: 38px;
 }
 .btn { cursor: pointer; font-weight: 600; }
@@ -97,6 +97,10 @@ td.n, th.n { text-align: end; white-space: nowrap; }
 td select { min-height: 32px; padding: 3px 6px; max-width: 190px; }
 .tag { font-size: 12px; color: var(--muted); }
 details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 8px; }
+
+#syncStatus { text-decoration: none; }
+#syncStatus.bad { color: var(--bad); }
+ol { margin: 0 0 12px; padding-inline-start: 20px; }
 
 #tip { position: fixed; z-index: 20; background: var(--text); color: var(--surface); padding: 7px 10px; border-radius: 7px; font-size: 13px; pointer-events: none; white-space: pre-line; }
 #toast { position: fixed; bottom: 20px; inset-inline: 0; margin: auto; width: fit-content; max-width: 90vw; z-index: 30; }

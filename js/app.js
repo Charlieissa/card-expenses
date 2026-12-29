@@ -15,13 +15,13 @@
   const monthShort = m => `${SHORT[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
   const dateHe = d => `<bdi dir="ltr">${d.split('-').reverse().join('/')}</bdi>`;
 
-  const fresh = () => ({ v: 1, tx: [], files: [], merchantRules: {}, budgets: {}, customCats: [], rates: {}, basis: 'bill', demo: false, parser: 2 });
+  const fresh = () => ({ v: 1, tx: [], files: [], merchantRules: {}, budgets: {}, customCats: [], rates: {}, basis: 'bill', demo: false, parser: 2, deleted: {} });
   let S = load();
   const ui = { month: null, card: '', cat: '', q: '', sort: 'date', dir: -1, limit: 50 };
 
   function valid(o) {
     const obj = x => x && typeof x === 'object' && !Array.isArray(x);
-    return obj(o) && o.v === 1 && Array.isArray(o.tx) && Array.isArray(o.files) && obj(o.merchantRules) && obj(o.budgets) && Array.isArray(o.customCats) && obj(o.rates) &&
+    return obj(o) && o.v === 1 && Array.isArray(o.tx) && Array.isArray(o.files) && obj(o.merchantRules) && obj(o.budgets) && Array.isArray(o.customCats) && obj(o.rates) && (o.deleted === undefined || obj(o.deleted)) &&
       o.tx.every(t => obj(t) && typeof t.id === 'string' && typeof t.merchant === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && /^\d{4}-\d{2}$/.test(t.billMonth) && Number.isFinite(t.amount) && typeof t.cur === 'string') &&
       o.customCats.every(c => obj(c) && typeof c.id === 'string' && typeof c.name === 'string');
   }
@@ -35,6 +35,11 @@
     return o;
   }
   function save() {
+    rev++;
+    if (sync && !S.demo) { sync.dirty = true; saveSync(); clearTimeout(syncTimer); syncTimer = setTimeout(runSync, 2500); }
+    return persist();
+  }
+  function persist() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
     catch (e) { toast('לא הצלחתי לשמור בדפדפן (האחסון מלא או חסום). הנתונים יאבדו כשהדף ייסגר, כדאי לייצא גיבוי מההגדרות.'); return false; }
   }
@@ -51,6 +56,110 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  /* ---------- סנכרון ---------- */
+  const SKEY = 'card-expenses-sync-v1';
+  let rev = 0, syncTimer = 0, running = false, again = false, sync = loadSync(), status = { text: '', bad: false };
+
+  function loadSync() {
+    try { const o = JSON.parse(localStorage.getItem(SKEY)); return o && Sync.parseRepo(o.repo) && typeof o.token === 'string' ? o : null; } catch (e) { return null; }
+  }
+  function saveSync() { try { localStorage.setItem(SKEY, JSON.stringify(sync)); } catch (e) { /* הסנכרון ימשיך בזיכרון */ } }
+  function idb(mode, fn) {
+    return new Promise((res, rej) => {
+      const o = indexedDB.open('card-expenses', 1);
+      o.onupgradeneeded = () => o.result.createObjectStore('kv');
+      o.onerror = () => rej(o.error);
+      o.onsuccess = () => {
+        const t = o.result.transaction('kv', mode), r = fn(t.objectStore('kv'));
+        t.oncomplete = () => { o.result.close(); res(r.result); };
+        t.onerror = t.onabort = () => { o.result.close(); rej(t.error); };
+      };
+    });
+  }
+  function setStatus(text, bad) {
+    status = { text, bad: !!bad };
+    const b = $('#syncStatus');
+    b.hidden = !sync; b.textContent = text; b.classList.toggle('bad', !!bad);
+    if ($('#syncLine')) $('#syncLine').textContent = text;
+  }
+  /* hooks של מחזור אחד. אם ניתקו את הסנכרון באמצע, המחזור נעצר ולא נוגע בנתונים */
+  function hooksFor(st) {
+    const alive = () => { if (sync !== st) throw new Sync.SyncError('stopped', ''); };
+    return {
+      state: () => { alive(); return S; }, rev: () => rev, valid,
+      apply: next => { alive(); S = upgrade({ ...fresh(), ...next, parser: next.parser }); rev++; persist(); keepScroll(render); },
+      saved: () => { alive(); saveSync(); }
+    };
+  }
+  async function runSync() {
+    if (!sync || S.demo) return setStatus('');
+    if (running) { again = true; return; }
+    running = true; clearTimeout(syncTimer);
+    const st = sync;
+    setStatus('מסנכרן…');
+    try {
+      const vault = await idb('readonly', s => s.get('vault'));
+      if (!vault) throw new Sync.SyncError('password', 'צריך לחבר את הסנכרון מחדש.');
+      const work = () => Sync.cycle(Sync.client(st), vault, st, hooksFor(st));
+      await (navigator.locks ? navigator.locks.request('card-expenses-sync', work) : work());
+      if (sync === st) setStatus(`✓ סונכרן ${new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`);
+    } catch (e) {
+      if (sync === st && e.code !== 'stopped') { if (!(e instanceof Sync.SyncError)) console.error(e); setStatus(`⚠ ${e instanceof Sync.SyncError ? e.message : 'הסנכרון נכשל.'}`, true); }
+    } finally {
+      running = false;
+      if (again) { again = false; runSync(); }
+    }
+  }
+  async function connectSync(repoText, token, pass) {
+    const repo = Sync.parseRepo(repoText);
+    if (!repo) throw new Sync.SyncError('input', 'כתובת המאגר לא תקינה. צריך משהו כמו Charlieissa/card-expenses-data');
+    const st = { repo, token: token.trim(), sha: null, dirty: true }, cl = Sync.client(st);
+    await cl.check();
+    const head = await cl.head();
+    let vault;
+    if (head) { // כבר יש נתונים: מאמתים את הסיסמה לפני ששומרים משהו
+      const text = await cl.read(head), e = Sync.envelope(text);
+      vault = await Sync.makeVault(pass, Sync.fromB64(e.salt), e.iter);
+      await Sync.open(vault, text);
+    } else vault = await Sync.makeVault(pass);
+    await idb('readwrite', s => s.put(vault, 'vault'));
+    if (S.demo) S = fresh();
+    sync = st; saveSync(); await runSync();
+  }
+  function disconnectSync() {
+    sync = null; clearTimeout(syncTimer); localStorage.removeItem(SKEY); setStatus('');
+    idb('readwrite', s => s.delete('vault')).catch(() => {});
+  }
+  // נתונים שהוחלפו בהתחלה נקייה לא אמורים לדרוס את מה שבמאגר, אלא להתאחד איתו
+  function startOver() { S = fresh(); if (sync) { sync.sha = null; saveSync(); } }
+
+  function syncSection() {
+    if (sync) return `<h3>סנכרון ל־GitHub</h3><p class="small">מחובר ל־<bdi>${esc(sync.repo)}</bdi>. <span id="syncLine">${esc(status.text)}</span></p>
+      <div class="row"><button class="btn" id="syncNow">סנכרון עכשיו</button><button class="btn danger" id="syncOff">ניתוק במכשיר הזה</button></div>`;
+    return `<h3>סנכרון ל־GitHub</h3><p class="small muted">שומר את הנתונים מוצפנים במאגר פרטי שלך, כדי לראות אותם בכל מכשיר.</p>
+      <ol class="small"><li><a class="link" target="_blank" rel="noopener noreferrer" href="https://github.com/new?name=card-expenses-data&visibility=private">יוצרים מאגר פרטי</a> בשם card-expenses-data.</li>
+      <li><a class="link" target="_blank" rel="noopener noreferrer" href="https://github.com/settings/personal-access-tokens/new">יוצרים מפתח גישה</a>: תחת Repository access בוחרים Only select repositories ואת המאגר הזה בלבד, ותחת Permissions מוסיפים Contents עם Read and write.</li>
+      <li>ממלאים כאן. בכל מכשיר נוסף משתמשים באותה סיסמה.</li></ol>
+      <div class="fields"><label>המאגר הפרטי<input type="text" id="sRepo" dir="ltr" autocomplete="off" placeholder="user/card-expenses-data"></label>
+      <label>מפתח גישה<input type="password" id="sToken" dir="ltr" autocomplete="off"></label>
+      <label>סיסמת הצפנה (לפחות 10 תווים)<input type="password" id="sPass" autocomplete="new-password"></label><label>הסיסמה שוב<input type="password" id="sPass2" autocomplete="new-password"></label></div>
+      <p class="small muted" style="margin-top:8px">שמרו את הסיסמה במקום בטוח. בלעדיה אי אפשר לפתוח את הנתונים שבמאגר. אל תחברו סנכרון במחשב משותף.</p>
+      <button class="btn" id="syncOn">חיבור</button> <span id="syncErr" class="small up" role="alert"></span>`;
+  }
+  function bindSync() {
+    if ($('#syncNow')) $('#syncNow').onclick = runSync;
+    if ($('#syncOff')) $('#syncOff').onclick = () => { if (confirm('לנתק את הסנכרון במכשיר הזה? הנתונים יישארו גם כאן וגם במאגר.')) { disconnectSync(); settings(); } };
+    if ($('#syncOn')) $('#syncOn').onclick = async () => {
+      const b = $('#syncOn'), err = t => { if ($('#syncErr')) $('#syncErr').textContent = t; }, p = $('#sPass').value;
+      if (!$('#sToken').value.trim()) return err('חסר מפתח גישה.');
+      if (p.length < 10) return err('הסיסמה צריכה להיות באורך 10 תווים לפחות.');
+      if (p !== $('#sPass2').value) return err('הסיסמאות לא זהות.');
+      b.disabled = true; err(''); b.textContent = 'מתחבר…';
+      try { await connectSync($('#sRepo').value, $('#sToken').value, p); if ($('#dlg').open) settings(); if (!status.bad) toast('הסנכרון מחובר.'); }
+      catch (e) { if (!(e instanceof Sync.SyncError)) console.error(e); err(e instanceof Sync.SyncError ? e.message : 'החיבור נכשל.'); b.disabled = false; b.textContent = 'חיבור'; }
+    };
   }
 
   /* ---------- העלאה ---------- */
@@ -74,7 +183,7 @@
   async function handleFiles(list) {
     const files = [...list];
     if (!files.length) return;
-    if (S.demo) S = fresh();
+    if (S.demo) startOver();
     const msgs = [];
     for (const f of files) {
       try {
@@ -167,8 +276,8 @@
       <h2>מעלים את פירוט האשראי, רואים לאן הלך הכסף</h2>
       <p class="muted">סיכום לפי קטגוריות, ממוצעים, מנויים קבועים, תשלומים שנשארו וחיובים שכדאי לבדוק.</p>
       <div class="drop"><button class="btn primary" data-act="pick">בחירת קובצי אקסל</button><p class="muted">או גרירה לכאן. אפשר כמה חודשים וכמה כרטיסים יחד.</p></div>
-      <p class="privacy">הקבצים מנותחים בדפדפן הזה ונשמרים רק בו. שום נתון לא נשלח לשרת.</p>
-      <p class="row"><button class="link" data-act="demo">צפייה בנתונים לדוגמה</button><button class="link" data-act="restore">שחזור מגיבוי</button></p></section>`;
+      <p class="privacy">הקבצים מנותחים בדפדפן הזה ונשמרים בו. שום נתון לא נשלח החוצה, אלא אם מפעילים סנכרון מוצפן למאגר GitHub פרטי.</p>
+      <p class="row"><button class="link" data-act="demo">צפייה בנתונים לדוגמה</button><button class="link" data-act="restore">שחזור מגיבוי</button>${sync ? '' : '<button class="link" data-act="settings">חיבור לנתונים שב־GitHub</button>'}</p></section>`;
   }
 
   function delta(now, base, label) {
@@ -307,7 +416,8 @@
       <h3>קטגוריה חדשה</h3><div class="row"><input type="text" id="newCat" maxlength="40" placeholder="למשל: חתונה" aria-label="שם הקטגוריה"><button class="btn" id="addCat">הוספה</button></div>
       <h3>שער המרה לחיובים במטבע זר</h3><p class="small muted">נדרש רק אם חברת האשראי חייבה אתכם במטבע זר ולא בשקלים.</p><div class="fields">${curs.map(c => `<label>₪ ל־1 ${esc(c)}<input type="number" min="0" step="0.01" data-rate="${esc(c)}" value="${esc(S.rates[c] || '')}"></label>`).join('')}</div>
       <h3>קבצים שהועלו</h3><ul class="list">${S.files.map(f => `<li><span class="name">${esc(f.name)}<br><span class="small muted">${esc(f.count)} עסקאות</span></span><button class="btn danger" data-del="${esc(f.id)}">הסרה</button></li>`).join('')}</ul>
-      <h3>גיבוי</h3><p class="small muted">הנתונים שמורים רק בדפדפן הזה, וניקוי נתוני גלישה מוחק אותם. קובץ הגיבוי מכיל את כל העסקאות, אז שמרו אותו במקום פרטי.</p>
+      ${syncSection()}
+      <h3>גיבוי</h3><p class="small muted">בלי סנכרון, הנתונים שמורים רק בדפדפן הזה וניקוי נתוני גלישה מוחק אותם. קובץ הגיבוי לא מוצפן ומכיל את כל העסקאות, אז שמרו אותו במקום פרטי.</p>
       <div class="row"><button class="btn" data-act="backup">הורדת גיבוי</button><button class="btn" data-act="restore">שחזור מגיבוי</button><button class="btn danger" data-act="wipe">מחיקת כל הנתונים</button></div>
       <div class="dlg-foot"><button class="btn primary" id="sClose">סגירה</button></div>`;
     dlg.querySelectorAll('[data-budget],[data-rate]').forEach(i => { i.onchange = () => {
@@ -324,9 +434,10 @@
     dlg.querySelectorAll('[data-del]').forEach(b => { b.onclick = () => {
       const f = S.files.find(x => x.id === b.dataset.del);
       if (!confirm(`להסיר את ${f.name} ואת ${f.count} העסקאות שלו?`)) return;
-      S.tx = S.tx.filter(t => t.file !== f.id); S.files = S.files.filter(x => x !== f);
+      S.tx = S.tx.filter(t => t.file !== f.id); S.files = S.files.filter(x => x !== f); S.deleted[f.id] = 1;
       ui.month = null; save(); render(); if (S.tx.length) settings(); else dlg.close();
     }; });
+    bindSync();
     $('#sClose').onclick = () => dlg.close();
     if (!dlg.open) dlg.showModal();
   }
@@ -356,10 +467,11 @@
       for (const f of Demo.files()) addParsed(f.name, Parser.parseWorkbook(Parser.readWorkbook(f.bytes), f.name));
       ui.month = null; save(); render();
     },
-    'reset-demo': () => { S = fresh(); save(); render(); },
+    'reset-demo': () => { startOver(); persist(); render(); runSync(); },
+    'sync-status': () => (status.bad ? settings() : runSync()),
     wipe: () => {
-      if (!confirm('למחוק את כל העסקאות, הקטגוריות והתקציבים מהדפדפן? אי אפשר לבטל את הפעולה.')) return;
-      S = fresh(); localStorage.removeItem(KEY); $('#dlg').close(); render();
+      if (!confirm('למחוק את כל העסקאות, הקטגוריות והתקציבים מהדפדפן הזה? אי אפשר לבטל את הפעולה.' + (sync ? ' הסנכרון ינותק, והעותק שבמאגר ב-GitHub לא יימחק.' : ''))) return;
+      disconnectSync(); S = fresh(); localStorage.removeItem(KEY); $('#dlg').close(); render();
     }
   };
 
@@ -406,5 +518,13 @@
   addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
   addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); if (!$('#dlg').open) handleFiles(e.dataTransfer.files); });
 
-  render();
+  addEventListener('online', runSync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) runSync(); });
+  // לשונית אחרת של האתר שינתה משהו: טוענים מחדש כדי לא לדרוס אותה
+  addEventListener('storage', e => {
+    if (e.key === KEY) { S = load(); rev++; keepScroll(render); }
+    if (e.key === SKEY) { const o = loadSync(); if (sync && o && o.repo === sync.repo && o.token === sync.token) Object.assign(sync, o); else { sync = o; setStatus(''); } }
+  });
+
+  render(); runSync();
 })();
