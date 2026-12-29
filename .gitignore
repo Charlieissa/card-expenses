@@ -1,0 +1,9 @@
+# קבצים אישיים - לעולם לא להעלות ל-GitHub
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.json
+!.claude/launch.json
+.claude/
+node_modules/

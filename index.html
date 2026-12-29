@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- connect-src 'none': הדפדפן עצמו חוסם כל ניסיון של הדף לשלוח נתונים החוצה -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>לאן הלך הכסף</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23257de0'/%3E%3Cpath d='M8 23v-6M16 23V9M24 23v-9' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css?v=2">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <h1>לאן הלך הכסף</h1>
+    <div class="top-actions" id="topActions" hidden>
+      <button class="btn primary" data-act="pick">העלאת קובץ</button>
+      <button class="btn" data-act="export">ייצוא לאקסל</button>
+      <button class="btn" data-act="settings">הגדרות</button>
+    </div>
+  </div>
+</header>
+<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.html,.htm" multiple hidden>
+<input type="file" id="restore" accept=".json" hidden>
+<main class="wrap" id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" hidden></div>
+<dialog id="dlg"></dialog>
+<noscript><p class="wrap">האתר דורש JavaScript.</p></noscript>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="js/categories.js?v=2"></script>
+<script src="js/parser.js?v=2"></script>
+<script src="js/analytics.js?v=2"></script>
+<script src="js/demo.js?v=2"></script>
+<script src="js/app.js?v=2"></script>
+</body>
+</html>
